@@ -1,0 +1,405 @@
+import { useState, useEffect } from “react”;
+import { Clock, Plus, Trash2, ChevronDown, BarChart2, Loader2, CheckCircle, ShieldCheck, User } from “lucide-react”;
+
+// ─────────────────────────────────────────────
+// EDIT THIS LIST TO SET YOUR PROJECT LEADS
+// Names must match exactly how leads type their name at login (case-insensitive)
+const PROJECT_LEADS = [
+“Jane Smith”,
+“John Doe”,
+“Alex Johnson”,
+“Morgan Lee”,
+“Taylor Brown”,
+];
+// ─────────────────────────────────────────────
+
+const COMPANIES  = [“Acme Corp”, “Blue Sky Ltd”, “Cornerstone Inc”, “Delta Group”, “Echo Systems”, “Frontier Co”, “Global Tech”, “Horizon LLC”];
+const TYPES      = [“Billable”, “Non-Billable”, “Internal”, “R&D”, “Training”, “Support”];
+const ACTIVITIES = [“Design”, “Development”, “Consulting”, “Testing / QA”, “Project Management”, “Documentation”, “Client Meeting”, “Code Review”, “Deployment”, “Research”];
+const TODAY      = new Date().toISOString().split(“T”)[0];
+
+const isLead = (name) => PROJECT_LEADS.some(l => l.toLowerCase() === name.trim().toLowerCase());
+
+function Select({ label, options, value, onChange }) {
+return (
+<div className="flex flex-col gap-1">
+<label className="text-xs font-semibold text-gray-500 uppercase tracking-wide">{label}</label>
+<div className="relative">
+<select value={value} onChange={e => onChange(e.target.value)}
+className=“w-full appearance-none bg-gray-50 border border-gray-200 rounded-lg py-2.5 pl-3 pr-9 text-sm text-gray-800 focus:outline-none focus:ring-2 focus:ring-indigo-400 focus:border-transparent”>
+<option value="">— Select —</option>
+{options.map(o => <option key={o} value={o}>{o}</option>)}
+</select>
+<ChevronDown className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" size={15} />
+</div>
+</div>
+);
+}
+
+function Field({ label, type = “text”, value, onChange, placeholder, min, max, step }) {
+return (
+<div className="flex flex-col gap-1">
+<label className="text-xs font-semibold text-gray-500 uppercase tracking-wide">{label}</label>
+<input type={type} value={value} onChange={e => onChange(e.target.value)}
+placeholder={placeholder} min={min} max={max} step={step}
+className=“bg-gray-50 border border-gray-200 rounded-lg py-2.5 px-3 text-sm text-gray-800 focus:outline-none focus:ring-2 focus:ring-indigo-400 focus:border-transparent” />
+</div>
+);
+}
+
+function StatCard({ value, label, color = “text-indigo-600” }) {
+return (
+<div className="bg-white rounded-2xl p-5 shadow-sm border border-gray-100 text-center">
+<p className={`text-3xl font-bold ${color}`}>{value}</p>
+<p className="text-sm text-gray-500 mt-1">{label}</p>
+</div>
+);
+}
+
+export default function App() {
+const [userName, setUserName]   = useState(””);
+const [nameInput, setNameInput] = useState(””);
+const [userIsLead, setUserIsLead] = useState(false);
+const [teamView, setTeamView]   = useState(false);   // leads only
+const [entries, setEntries]     = useState([]);
+const [allEntries, setAllEntries] = useState([]);
+const [loading, setLoading]     = useState(false);
+const [loadingAll, setLoadingAll] = useState(false);
+const [saving, setSaving]       = useState(false);
+const [saved, setSaved]         = useState(false);
+const [form, setForm] = useState({ company: “”, type: “”, activity: “”, hours: “”, workOrder: “”, date: TODAY, notes: “” });
+
+const f = key => val => setForm(p => ({ …p, [key]: val }));
+
+const loadMyEntries = async (name) => {
+setLoading(true);
+try {
+const res = await window.storage.get(`entries:${name}`);
+setEntries(res ? JSON.parse(res.value) : []);
+} catch { setEntries([]); }
+setLoading(false);
+};
+
+const loadAllEntries = async () => {
+setLoadingAll(true);
+try {
+const keysRes = await window.storage.list(“entries:”);
+const keys = keysRes?.keys || [];
+let all = [];
+for (const k of keys) {
+try {
+const r = await window.storage.get(k);
+if (r) {
+const parsed = JSON.parse(r.value);
+const user = k.replace(“entries:”, “”);
+all = all.concat(parsed.map(e => ({ …e, _user: user })));
+}
+} catch {}
+}
+setAllEntries(all);
+} catch {}
+setLoadingAll(false);
+};
+
+const handleLogin = async () => {
+const n = nameInput.trim();
+if (!n) return;
+const lead = isLead(n);
+setUserName(n);
+setUserIsLead(lead);
+setTeamView(false);
+await loadMyEntries(n);
+};
+
+const switchToTeamView = async () => {
+setTeamView(true);
+await loadAllEntries();
+};
+
+const saveEntries = async (name, data) => {
+await window.storage.set(`entries:${name}`, JSON.stringify(data));
+};
+
+const addEntry = async () => {
+if (!form.company || !form.type || !form.activity || !form.hours || !form.workOrder) return;
+const entry = { id: Date.now(), …form, submittedAt: new Date().toISOString() };
+const updated = [entry, …entries];
+setEntries(updated);
+setSaving(true);
+await saveEntries(userName, updated);
+setSaving(false);
+setSaved(true);
+setTimeout(() => setSaved(false), 2000);
+setForm({ company: “”, type: “”, activity: “”, hours: “”, workOrder: “”, date: TODAY, notes: “” });
+};
+
+const deleteEntry = async (id) => {
+const updated = entries.filter(e => e.id !== id);
+setEntries(updated);
+await saveEntries(userName, updated);
+};
+
+const myTotal = entries.reduce((s, e) => s + parseFloat(e.hours || 0), 0);
+const allTotal = allEntries.reduce((s, e) => s + parseFloat(e.hours || 0), 0);
+const billableTotal = allEntries.filter(e => e.type === “Billable”).reduce((s, e) => s + parseFloat(e.hours || 0), 0);
+
+const byCompany = allEntries.reduce((acc, e) => { acc[e.company] = (acc[e.company] || 0) + parseFloat(e.hours || 0); return acc; }, {});
+const byUser    = allEntries.reduce((acc, e) => { acc[e._user]   = (acc[e._user]   || 0) + parseFloat(e.hours || 0); return acc; }, {});
+
+// ── Login Screen ──────────────────────────────────────
+if (!userName) {
+return (
+<div className="min-h-screen bg-gradient-to-br from-indigo-50 to-slate-100 flex items-center justify-center p-6">
+<div className="bg-white rounded-2xl shadow-xl p-8 w-full max-w-sm text-center">
+<div className="w-14 h-14 bg-indigo-100 rounded-2xl flex items-center justify-center mx-auto mb-4">
+<Clock className="text-indigo-600" size={28} />
+</div>
+<h1 className="text-2xl font-bold text-gray-900 mb-1">Hour Tracker</h1>
+<p className="text-gray-500 text-sm mb-6">Enter your name to start logging hours</p>
+<input type=“text” value={nameInput} onChange={e => setNameInput(e.target.value)}
+onKeyDown={e => e.key === “Enter” && handleLogin()}
+placeholder=“Your full name”
+className=“w-full bg-gray-50 border border-gray-200 rounded-lg py-2.5 px-4 text-sm text-gray-800 focus:outline-none focus:ring-2 focus:ring-indigo-400 mb-4” />
+<button onClick={handleLogin} disabled={!nameInput.trim()}
+className="w-full bg-indigo-600 text-white py-2.5 rounded-lg font-semibold hover:bg-indigo-700 transition-colors disabled:opacity-40">
+Continue
+</button>
+</div>
+</div>
+);
+}
+
+// ── Shared Header ─────────────────────────────────────
+const Header = () => (
+<div className="flex items-center justify-between mb-6 flex-wrap gap-3">
+<div className="flex items-center gap-3">
+<div className="w-10 h-10 bg-indigo-600 rounded-xl flex items-center justify-center">
+<Clock className="text-white" size={20} />
+</div>
+<div>
+<h1 className="text-xl font-bold text-gray-900">Project Hour Tracker</h1>
+<div className="flex items-center gap-1.5 mt-0.5">
+{userIsLead
+? <ShieldCheck size={13} className="text-indigo-500" />
+: <User size={13} className="text-gray-400" />}
+<p className="text-sm text-gray-500">
+<span className="font-medium text-indigo-600">{userName}</span>
+{userIsLead && <span className="ml-1.5 text-xs bg-indigo-100 text-indigo-600 font-semibold px-2 py-0.5 rounded-full">Project Lead</span>}
+</p>
+</div>
+</div>
+</div>
+<div className="flex gap-2 flex-wrap">
+{userIsLead && (
+<>
+<button onClick={() => setTeamView(false)}
+className={`px-3 py-1.5 rounded-lg text-sm font-medium transition-colors ${!teamView ? "bg-indigo-600 text-white" : "bg-white text-gray-600 hover:bg-gray-100 border border-gray-200"}`}>
+My Hours
+</button>
+<button onClick={switchToTeamView}
+className={`px-3 py-1.5 rounded-lg text-sm font-medium transition-colors flex items-center gap-1.5 ${teamView ? "bg-indigo-600 text-white" : "bg-white text-gray-600 hover:bg-gray-100 border border-gray-200"}`}>
+<BarChart2 size={14} /> Team View
+</button>
+</>
+)}
+<button onClick={() => { setUserName(””); setNameInput(””); setEntries([]); setAllEntries([]); setTeamView(false); }}
+className=“px-3 py-1.5 rounded-lg text-sm font-medium bg-white text-gray-500 hover:bg-gray-100 border border-gray-200”>
+Sign Out
+</button>
+</div>
+</div>
+);
+
+// ── Team View (leads only) ────────────────────────────
+if (teamView && userIsLead) {
+return (
+<div className="min-h-screen bg-gradient-to-br from-indigo-50 to-slate-100 p-4 md:p-8">
+<div className="max-w-5xl mx-auto">
+<Header />
+{loadingAll
+? <div className="flex justify-center py-16"><Loader2 className="animate-spin text-indigo-400" size={28} /></div>
+: (
+<div className="space-y-6">
+<div className="grid grid-cols-3 gap-4">
+<StatCard value={allTotal.toFixed(1)} label="Total Hours" />
+<StatCard value={billableTotal.toFixed(1)} label="Billable Hours" color="text-green-600" />
+<StatCard value={Object.keys(byUser).length} label="Active Users" color="text-gray-700" />
+</div>
+
+```
+            <div className="grid grid-cols-2 gap-6">
+              {/* By Company */}
+              <div className="bg-white rounded-2xl p-5 shadow-sm border border-gray-100">
+                <h3 className="font-bold text-gray-800 mb-4">Hours by Company</h3>
+                {Object.entries(byCompany).sort((a,b) => b[1]-a[1]).map(([co, hrs]) => (
+                  <div key={co} className="mb-3">
+                    <div className="flex justify-between text-sm mb-1">
+                      <span className="text-gray-700 font-medium">{co}</span>
+                      <span className="text-gray-500">{hrs.toFixed(1)} hrs</span>
+                    </div>
+                    <div className="w-full bg-gray-100 rounded-full h-2">
+                      <div className="bg-indigo-500 h-2 rounded-full" style={{ width: `${allTotal ? (hrs / allTotal) * 100 : 0}%` }} />
+                    </div>
+                  </div>
+                ))}
+                {!Object.keys(byCompany).length && <p className="text-gray-400 text-sm text-center py-4">No data yet</p>}
+              </div>
+
+              {/* By User */}
+              <div className="bg-white rounded-2xl p-5 shadow-sm border border-gray-100">
+                <h3 className="font-bold text-gray-800 mb-4">Hours by Team Member</h3>
+                {Object.entries(byUser).sort((a,b) => b[1]-a[1]).map(([u, hrs]) => (
+                  <div key={u} className="flex items-center justify-between py-2 border-b border-gray-50 last:border-0">
+                    <div className="flex items-center gap-2">
+                      {isLead(u) && <ShieldCheck size={13} className="text-indigo-400" />}
+                      <span className="text-sm font-medium text-gray-700">{u}</span>
+                    </div>
+                    <span className="text-sm font-bold text-indigo-600">{hrs.toFixed(1)} hrs</span>
+                  </div>
+                ))}
+                {!Object.keys(byUser).length && <p className="text-gray-400 text-sm text-center py-4">No data yet</p>}
+              </div>
+            </div>
+
+            {/* All Entries Table */}
+            <div className="bg-white rounded-2xl p-5 shadow-sm border border-gray-100">
+              <h3 className="font-bold text-gray-800 mb-4">All Entries ({allEntries.length})</h3>
+              <div className="overflow-x-auto">
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr className="border-b border-gray-100">
+                      {["Team Member", "Date", "Company", "Type", "Activity", "Work Order", "Hours", "Notes"].map(h => (
+                        <th key={h} className="text-left text-xs font-semibold text-gray-500 uppercase tracking-wide pb-2 pr-4">{h}</th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {allEntries.sort((a,b) => (b.submittedAt||"").localeCompare(a.submittedAt||"")).map((e, i) => (
+                      <tr key={i} className="border-b border-gray-50 hover:bg-gray-50">
+                        <td className="py-2.5 pr-4 font-medium text-gray-800 whitespace-nowrap">{e._user}</td>
+                        <td className="py-2.5 pr-4 text-gray-500 whitespace-nowrap">{e.date}</td>
+                        <td className="py-2.5 pr-4 text-gray-700">{e.company}</td>
+                        <td className="py-2.5 pr-4">
+                          <span className={`px-2 py-0.5 rounded-full text-xs font-medium ${e.type === "Billable" ? "bg-green-100 text-green-700" : e.type === "Non-Billable" ? "bg-gray-100 text-gray-600" : "bg-blue-100 text-blue-700"}`}>{e.type}</span>
+                        </td>
+                        <td className="py-2.5 pr-4 text-gray-700">{e.activity}</td>
+                        <td className="py-2.5 pr-4 font-mono text-xs text-gray-500">{e.workOrder}</td>
+                        <td className="py-2.5 pr-4 font-bold text-indigo-600">{parseFloat(e.hours).toFixed(2)}</td>
+                        <td className="py-2.5 text-gray-400 text-xs max-w-xs truncate">{e.notes || "—"}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                {!allEntries.length && <p className="text-gray-400 text-sm text-center py-6">No entries yet</p>}
+              </div>
+            </div>
+          </div>
+        )}
+    </div>
+  </div>
+);
+```
+
+}
+
+// ── My Hours View (all users) ─────────────────────────
+return (
+<div className="min-h-screen bg-gradient-to-br from-indigo-50 to-slate-100 p-4 md:p-8">
+<div className="max-w-4xl mx-auto">
+<Header />
+
+```
+    {/* Entry Form */}
+    <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-6 mb-6">
+      <h2 className="text-base font-bold text-gray-800 mb-4">Log Hours</h2>
+      <div className="grid grid-cols-2 md:grid-cols-3 gap-4 mb-4">
+        <Select label="Company"  options={COMPANIES}  value={form.company}   onChange={f("company")} />
+        <Select label="Type"     options={TYPES}      value={form.type}      onChange={f("type")} />
+        <Select label="Activity" options={ACTIVITIES} value={form.activity}  onChange={f("activity")} />
+        <Field label="Hours" type="number" value={form.hours} onChange={f("hours")} placeholder="e.g. 2.5" min="0.25" max="24" step="0.25" />
+        <Field label="Work Order #" value={form.workOrder} onChange={f("workOrder")} placeholder="e.g. WO-1042" />
+        <Field label="Date" type="date" value={form.date} onChange={f("date")} />
+      </div>
+      <div className="mb-4">
+        <Field label="Notes (optional)" value={form.notes} onChange={f("notes")} placeholder="Brief description of work performed..." />
+      </div>
+      <button onClick={addEntry} disabled={!form.company || !form.type || !form.activity || !form.hours || !form.workOrder || saving}
+        className="flex items-center gap-2 bg-indigo-600 text-white px-5 py-2.5 rounded-lg font-semibold hover:bg-indigo-700 transition-colors disabled:opacity-40 text-sm">
+        {saving ? <Loader2 className="animate-spin" size={16} /> : saved ? <CheckCircle size={16} /> : <Plus size={16} />}
+        {saving ? "Saving..." : saved ? "Saved!" : "Add Entry"}
+      </button>
+    </div>
+
+    {/* My Entries */}
+    <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-6">
+      <div className="flex items-center justify-between mb-4">
+        <h2 className="text-base font-bold text-gray-800">My Entries</h2>
+        <span className="bg-indigo-50 text-indigo-700 text-sm font-semibold px-3 py-1 rounded-full">
+          {myTotal.toFixed(2)} hrs total
+        </span>
+      </div>
+
+      {/* Personal summary strip */}
+      {entries.length > 0 && (
+        <div className="grid grid-cols-3 gap-3 mb-5">
+          <div className="bg-indigo-50 rounded-xl p-3 text-center">
+            <p className="text-lg font-bold text-indigo-600">{myTotal.toFixed(1)}</p>
+            <p className="text-xs text-gray-500">Total hrs</p>
+          </div>
+          <div className="bg-green-50 rounded-xl p-3 text-center">
+            <p className="text-lg font-bold text-green-600">
+              {entries.filter(e => e.type === "Billable").reduce((s,e) => s + parseFloat(e.hours||0), 0).toFixed(1)}
+            </p>
+            <p className="text-xs text-gray-500">Billable hrs</p>
+          </div>
+          <div className="bg-gray-50 rounded-xl p-3 text-center">
+            <p className="text-lg font-bold text-gray-700">{entries.length}</p>
+            <p className="text-xs text-gray-500">Entries</p>
+          </div>
+        </div>
+      )}
+
+      {loading
+        ? <div className="flex justify-center py-8"><Loader2 className="animate-spin text-indigo-400" size={24} /></div>
+        : entries.length === 0
+          ? <p className="text-center text-gray-400 py-8 text-sm">No entries yet. Log your first hours above.</p>
+          : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="border-b border-gray-100">
+                    {["Date", "Company", "Type", "Activity", "Work Order", "Hours", "Notes", ""].map(h => (
+                      <th key={h} className="text-left text-xs font-semibold text-gray-500 uppercase tracking-wide pb-2 pr-3">{h}</th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {entries.map(e => (
+                    <tr key={e.id} className="border-b border-gray-50 hover:bg-gray-50 transition-colors">
+                      <td className="py-2.5 pr-3 text-gray-600 whitespace-nowrap">{e.date}</td>
+                      <td className="py-2.5 pr-3 font-medium text-gray-800">{e.company}</td>
+                      <td className="py-2.5 pr-3">
+                        <span className={`px-2 py-0.5 rounded-full text-xs font-medium ${e.type === "Billable" ? "bg-green-100 text-green-700" : e.type === "Non-Billable" ? "bg-gray-100 text-gray-600" : "bg-blue-100 text-blue-700"}`}>{e.type}</span>
+                      </td>
+                      <td className="py-2.5 pr-3 text-gray-700">{e.activity}</td>
+                      <td className="py-2.5 pr-3 text-gray-600 font-mono text-xs">{e.workOrder}</td>
+                      <td className="py-2.5 pr-3 font-bold text-indigo-600">{parseFloat(e.hours).toFixed(2)}</td>
+                      <td className="py-2.5 pr-3 text-gray-400 text-xs max-w-32 truncate">{e.notes || "—"}</td>
+                      <td className="py-2.5">
+                        <button onClick={() => deleteEntry(e.id)} className="text-gray-300 hover:text-red-400 transition-colors">
+                          <Trash2 size={14} />
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+    </div>
+  </div>
+</div>
+```
+
+);
+}
